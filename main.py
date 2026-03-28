@@ -12,19 +12,19 @@ def main():
     Main function to train and test a model.
     """
     print("=========================================")
-    print("🚀 正在运行: MS-TA-Transformer (24步长视野版)")
+    print("🚀 正在运行: MS-TA-Transformer (100 Epoch 冲刺版)")
     print("=========================================")
 
-# Constant config to use througout
+    # Constant config to use througout
     config = {
         'BATCH_SIZE': 50,
-        'EPOCHS': 200,
-        'WEIGHT_DECAY': 1e-4,  # 🟢 加大正则化惩罚 (原为 5e-5)
+        'EPOCHS': 100,          # 🟢 【修改】听从建议，缩短为 100 个 Epoch
+        'WEIGHT_DECAY': 1e-5,   # 🟢 【调优】大幅降低权重衰减，释放模型学习能力
         'INITIAL_LR': 3e-4,
         'CHECKPOINT_DIR': './runs',
         'N_PRED': 9,
-        'N_HIST': 24,          # 保持 24 步（2小时视野）
-        'DROPOUT': 0.3,        # 🟢 加大 Dropout 防止长序列过拟合 (原为 0.2)
+        'N_HIST': 24,           # 保持 24 步的长视野
+        'DROPOUT': 0.1,         # 🟢 【调优】降低 Dropout，因为有了 BatchNorm 不容易过拟合
         'N_DAY_SLOT': 288,
         'N_DAYS': 44,
         'USE_GAT_WEIGHTS': True,
@@ -49,6 +49,9 @@ def main():
     # Get gpu if you can
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     print(f"Using {device}")
+    
+    # 开启硬件级加速，提升卷积计算速度
+    torch.backends.cudnn.benchmark = True
 
     # Configure and train model
     config['N_NODE'] = dataset.n_node
@@ -56,7 +59,6 @@ def main():
     
     # Test Model
     model_test(model, test_dataloader, device, config)
-
 
 if __name__ == "__main__":
     main()

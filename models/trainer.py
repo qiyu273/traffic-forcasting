@@ -9,14 +9,10 @@ from models.st_gat import ST_GAT
 from utils.math_utils import *
 from torch.utils.tensorboard import SummaryWriter
 
-# Make a tensorboard writer
 writer = SummaryWriter()
 
 @torch.no_grad()
 def eval(model, device, dataloader, type=''):
-    """
-    Evaluation function to evaluate model on data
-    """
     model.eval()
     model.to(device)
 
@@ -25,7 +21,6 @@ def eval(model, device, dataloader, type=''):
     mape = 0
     n = 0
 
-    # Evaluate model on all data
     for i, batch in enumerate(dataloader):
         batch = batch.to(device)
         if batch.x.shape[0] == 1:
@@ -52,9 +47,6 @@ def eval(model, device, dataloader, type=''):
     return rmse, mae, mape, y_pred, y_truth
 
 def train(model, device, dataloader, optimizer, loss_fn, epoch):
-    """
-    Train function to train model on data
-    """
     model.train()
     for _, batch in enumerate(tqdm(dataloader, desc=f"Epoch {epoch}")):
         batch = batch.to(device)
@@ -64,13 +56,9 @@ def train(model, device, dataloader, optimizer, loss_fn, epoch):
         writer.add_scalar("Loss/train", loss, epoch)
         loss.backward()
         optimizer.step()
-
     return loss
 
 def model_train(train_dataloader, val_dataloader, config, device):
-    """
-    Train the ST-GAT model. Evaluate on validation dataset as you go.
-    """
     model = ST_GAT(in_channels=config['N_HIST'], out_channels=config['N_PRED'], n_nodes=config['N_NODE'], dropout=config['DROPOUT'])
     optimizer = optim.Adam(model.parameters(), lr=config['INITIAL_LR'], weight_decay=config['WEIGHT_DECAY'])
     loss_fn = torch.nn.MSELoss
@@ -102,9 +90,6 @@ def model_train(train_dataloader, val_dataloader, config, device):
     return model
 
 def model_test(model, test_dataloader, device, config):
-    """
-    Test the ST-GAT model
-    """
     _, _, _, y_pred, y_truth = eval(model, device, test_dataloader, 'Test')
     plot_prediction(test_dataloader, y_pred, y_truth, 0, config)
 

@@ -6,7 +6,6 @@ from torch_geometric.nn import GATConv
 class ST_GAT(torch.nn.Module):
     """
     Optimized MS-TA-Transformer
-    加入了 BatchNorm 和更鲁棒的多尺度融合机制
     """
     def __init__(self, in_channels, out_channels, n_nodes, heads=8, dropout=0.0):
         super(ST_GAT, self).__init__()
@@ -21,12 +20,11 @@ class ST_GAT(torch.nn.Module):
         self.time_freq = nn.Parameter(torch.randn(1, 1, self.d_model // 2))
         self.time_phase = nn.Parameter(torch.randn(1, 1, self.d_model // 2))
 
-        # --- 多尺度空洞卷积模块 ---
+        # --- 多尺度空洞卷积模块 (MSDI) ---
         self.inception_a = nn.Conv1d(self.d_model, self.d_model, kernel_size=3, dilation=1, padding=1)
         self.inception_b = nn.Conv1d(self.d_model, self.d_model, kernel_size=3, dilation=3, padding=3)
         self.inception_c = nn.Conv1d(self.d_model, self.d_model, kernel_size=3, dilation=6, padding=6)
         
-        # 🟢【猛药 1】加入批归一化 (BatchNorm1d)，极其有效地稳定序列特征分布
         self.bn = nn.BatchNorm1d(self.d_model)
 
         # --- 时间注意力层 (Transformer) ---
@@ -70,13 +68,13 @@ class ST_GAT(torch.nn.Module):
         out_b = self.inception_b(x_cnn) 
         out_c = self.inception_c(x_cnn) 
 
-        # 🟢【猛药 2】抛弃 Cat+1x1Conv，直接将三个尺度物理相加，大幅减少冗余参数！
+        # 直接相加：融合短期、中期、长期特征
         out_inception = out_a + out_b + out_c 
         
-        # 残差连接：保留最原始的信号
+        # 残差连接：保留原始波形信号
         out_inception = out_inception + x_cnn
 
-        # 🟢 应用 BatchNorm 稳定分布
+        # 批归一化
         out_inception = self.bn(out_inception)
         
         out_inception = F.relu(out_inception)           
@@ -86,7 +84,6 @@ class ST_GAT(torch.nn.Module):
         x_transformer = cnn_out.permute(0, 2, 1) 
         temporal_out = self.temporal_encoder(x_transformer) 
         
-        # 🟢 取最后一步，其实它已经包含了前 24 步的所有浓缩精华
         node_features = temporal_out[:, -1, :] 
 
         # --- 第三阶段：GAT 空间交互 ---
