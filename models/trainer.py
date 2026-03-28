@@ -16,10 +16,6 @@ writer = SummaryWriter()
 def eval(model, device, dataloader, type=''):
     """
     Evaluation function to evaluate model on data
-    :param model Model to evaluate
-    :param device Device to evaluate on
-    :param dataloader Data loader
-    :param type Name of evaluation type, e.g. Train/Val/Test
     """
     model.eval()
     model.to(device)
@@ -53,18 +49,11 @@ def eval(model, device, dataloader, type=''):
 
     print(f'{type}, MAE: {mae}, RMSE: {rmse}, MAPE: {mape}')
 
-    #get the average score for each metric in each batch
     return rmse, mae, mape, y_pred, y_truth
 
 def train(model, device, dataloader, optimizer, loss_fn, epoch):
     """
-    Evaluation function to evaluate model on data
-    :param model Model to evaluate
-    :param device Device to evaluate on
-    :param dataloader Data loader
-    :param optimizer Optimizer to use
-    :param loss_fn Loss function
-    :param epoch Current epoch
+    Train function to train model on data
     """
     model.train()
     for _, batch in enumerate(tqdm(dataloader, desc=f"Epoch {epoch}")):
@@ -81,20 +70,13 @@ def train(model, device, dataloader, optimizer, loss_fn, epoch):
 def model_train(train_dataloader, val_dataloader, config, device):
     """
     Train the ST-GAT model. Evaluate on validation dataset as you go.
-    :param train_dataloader Data loader of training dataset
-    :param val_dataloader Dataloader of val dataset
-    :param config configuration to use
-    :param device Device to evaluate on
     """
-
-    # Make the model. Each datapoint in the graph is 228x12: N x F (N = # nodes, F = time window)
     model = ST_GAT(in_channels=config['N_HIST'], out_channels=config['N_PRED'], n_nodes=config['N_NODE'], dropout=config['DROPOUT'])
     optimizer = optim.Adam(model.parameters(), lr=config['INITIAL_LR'], weight_decay=config['WEIGHT_DECAY'])
     loss_fn = torch.nn.MSELoss
 
     model.to(device)
 
-    # For every epoch, train the model on training dataset. Evaluate model on validation dataset
     for epoch in range(config['EPOCHS']):
         loss = train(model, device, train_dataloader, optimizer, loss_fn, epoch)
         print(f"Loss: {loss:.3f}")
@@ -109,7 +91,6 @@ def model_train(train_dataloader, val_dataloader, config, device):
             writer.add_scalar(f"MAPE/val", val_mape, epoch)
 
     writer.flush()
-    # Save the model
     timestr = time.strftime("%m-%d-%H%M%S")
     torch.save({
             "epoch": epoch,
@@ -123,31 +104,21 @@ def model_train(train_dataloader, val_dataloader, config, device):
 def model_test(model, test_dataloader, device, config):
     """
     Test the ST-GAT model
-    :param test_dataloader Data loader of test dataset
-    :param device Device to evaluate on
     """
     _, _, _, y_pred, y_truth = eval(model, device, test_dataloader, 'Test')
     plot_prediction(test_dataloader, y_pred, y_truth, 0, config)
 
 def plot_prediction(test_dataloader, y_pred, y_truth, node, config):
-    # Calculate the truth
     s = y_truth.shape
     y_truth = y_truth.reshape(s[0], config['BATCH_SIZE'], config['N_NODE'], s[-1])
-    # just get the first prediction out for the nth node
     y_truth = y_truth[:, :, node, 0]
-    # Flatten to get the predictions for entire test dataset
     y_truth = torch.flatten(y_truth)
     day0_truth = y_truth[:config['N_SLOT']]
 
-
-    # Calculate the predicted
     s = y_pred.shape
     y_pred = y_pred.reshape(s[0], config['BATCH_SIZE'], config['N_NODE'], s[-1])
-    # just get the first prediction out for the nth node
     y_pred = y_pred[:, :, node, 0]
-    # Flatten to get the predictions for entire test dataset
     y_pred = torch.flatten(y_pred)
-    # Just grab the first day
     day0_pred = y_pred[:config['N_SLOT']]
     t = [t for t in range(0, config['N_SLOT']*5, 5)]
     plt.plot(t, day0_pred, label='ST-GAT')
@@ -159,16 +130,8 @@ def plot_prediction(test_dataloader, y_pred, y_truth, node, config):
     plt.savefig('predicted_times.png')
     plt.show()
 
-
-
 def load_from_checkpoint(checkpoint_path, config):
-    """
-    Load a model from the checkpoint
-    :param checkpoint_path Path to checkpoint
-    :param config Configuration to load model with
-    """
     model = ST_GAT(in_channels=config['N_HIST'], out_channels=config['N_PRED'], n_nodes=config['N_NODE'])
     checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'))
     model.load_state_dict(checkpoint['model_state_dict'])
-
     return model

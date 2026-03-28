@@ -1,9 +1,5 @@
 #!/usr/bin/python3
 
-# @Time     : 11/7/21
-# @Author   : Julie Wang
-# @FileName : main.py
-
 import torch
 import pandas as pd
 
@@ -15,22 +11,22 @@ def main():
     """
     Main function to train and test a model.
     """
+    print("=========================================")
+    print("🚀 正在运行: MS-TA-Transformer (24步长视野版)")
+    print("=========================================")
 
-    # Constant config to use througout
+# Constant config to use througout
     config = {
         'BATCH_SIZE': 50,
         'EPOCHS': 200,
-        'WEIGHT_DECAY': 5e-5,
+        'WEIGHT_DECAY': 1e-4,  # 🟢 加大正则化惩罚 (原为 5e-5)
         'INITIAL_LR': 3e-4,
         'CHECKPOINT_DIR': './runs',
         'N_PRED': 9,
-        'N_HIST': 12,
-        'DROPOUT': 0.2,
-        # number of possible 5 minute measurements per day
+        'N_HIST': 24,          # 保持 24 步（2小时视野）
+        'DROPOUT': 0.3,        # 🟢 加大 Dropout 防止长序列过拟合 (原为 0.2)
         'N_DAY_SLOT': 288,
-        # number of days worth of data in the dataset
         'N_DAYS': 44,
-        # If false, use GCN paper weight matrix, if true, use GAT paper weight matrix
         'USE_GAT_WEIGHTS': True,
         'N_NODE': 228,
     }
@@ -40,6 +36,7 @@ def main():
     # Load the weight matrix
     distances = pd.read_csv('./dataset/PeMSD7_W_228.csv', header=None).values
     W = distance_to_weight(distances, gat_version=config['USE_GAT_WEIGHTS'])
+    
     # Load the dataset
     dataset = TrafficDataset(config, W)
 
@@ -56,8 +53,7 @@ def main():
     # Configure and train model
     config['N_NODE'] = dataset.n_node
     model = model_train(train_dataloader, val_dataloader, config, device)
-    # Or, load from a saved checkpoint
-    # model = load_from_checkpoint('./runs/model_final_60epochs.pt', config)
+    
     # Test Model
     model_test(model, test_dataloader, device, config)
 
