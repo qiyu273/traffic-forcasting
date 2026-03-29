@@ -5,7 +5,8 @@ from torch_geometric.nn import GATConv
 
 class ST_GAT(torch.nn.Module):
     """
-    Optimized MS-TA-Transformer
+    Ultimate MS-TA-Transformer
+    彻底解决相位滞后 (Phase Lag) 与幅度衰减 (Amplitude Attenuation)
     """
     def __init__(self, in_channels, out_channels, n_nodes, heads=8, dropout=0.0):
         super(ST_GAT, self).__init__()
@@ -41,7 +42,8 @@ class ST_GAT(torch.nn.Module):
         self.gat = GATConv(in_channels=self.d_model, out_channels=self.d_model,
                            heads=heads, dropout=dropout, concat=False)
 
-        self.linear = nn.Linear(self.d_model, self.n_pred)
+        # 🟢【特征拼接】线性层的输入维度变为 d_model(空间特征) + d_model(时间特征) = 128
+        self.linear = nn.Linear(self.d_model * 2, self.n_pred)
 
     def forward(self, data, device):
         x = data.x.to(device, dtype=torch.float)
@@ -56,7 +58,7 @@ class ST_GAT(torch.nn.Module):
 
         time_emb_sin = torch.sin(time_continuous.unsqueeze(-1) * self.time_freq + self.time_phase)
         time_emb_cos = torch.cos(time_continuous.unsqueeze(-1) * self.time_freq + self.time_phase)
-        time_emb = torch.cat([time_emb_sin, time_emb_cos], dim=-1) 
+        time_emb = torch.cat([time_emb_sin, time_emb_cos], dim=-1) # [N, 24, 64]
 
         traffic_proj = self.traffic_proj(traffic_feat.unsqueeze(-1)) 
         temporal_in = traffic_proj + time_emb
@@ -68,13 +70,8 @@ class ST_GAT(torch.nn.Module):
         out_b = self.inception_b(x_cnn) 
         out_c = self.inception_c(x_cnn) 
 
-        # 直接相加：融合短期、中期、长期特征
         out_inception = out_a + out_b + out_c 
-        
-        # 残差连接：保留原始波形信号
         out_inception = out_inception + x_cnn
-
-        # 批归一化
         out_inception = self.bn(out_inception)
         
         out_inception = F.relu(out_inception)           
@@ -90,7 +87,17 @@ class ST_GAT(torch.nn.Module):
         spatial_out = self.gat(node_features, edge_index) 
         spatial_out = F.relu(spatial_out)
 
-        # --- 预测 ---
-        pred = self.linear(spatial_out) 
+        # 🟢【跳跃连接】提取当前(最后一步)的时间特征，重新唤醒模型的时间感知
+        current_time_emb = time_emb[:, -1, :] # [N, 64]
+        final_features = torch.cat([spatial_out, current_time_emb], dim=-1) # [N, 128]
+
+        # 🟢【残差预测】模型预测的不再是绝对速度，而是“变化量”
+        pred_residual = self.linear(final_features) # [N, 9]
+
+        # 取出过去的 24 个时间步中，最后一秒的真实车流量作为基底
+        last_known_traffic = traffic_feat[:, -1:] # [N, 1]
+
+        # 最终预测 = 最后一秒车流 + 预测的突变差值
+        pred = last_known_traffic + pred_residual
 
         return pred

@@ -61,7 +61,9 @@ def train(model, device, dataloader, optimizer, loss_fn, epoch):
 def model_train(train_dataloader, val_dataloader, config, device):
     model = ST_GAT(in_channels=config['N_HIST'], out_channels=config['N_PRED'], n_nodes=config['N_NODE'], dropout=config['DROPOUT'])
     optimizer = optim.Adam(model.parameters(), lr=config['INITIAL_LR'], weight_decay=config['WEIGHT_DECAY'])
-    loss_fn = torch.nn.MSELoss
+    
+    # 🟢 弃用对异常值惩罚过大导致曲线平滑的 MSELoss，改用平滑的 Huber Loss (SmoothL1Loss)
+    loss_fn = torch.nn.SmoothL1Loss
 
     model.to(device)
 
