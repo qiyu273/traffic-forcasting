@@ -122,3 +122,56 @@ def load_from_checkpoint(checkpoint_path, config):
     checkpoint = torch.load(checkpoint_path, map_location=torch.device('cpu'))
     model.load_state_dict(checkpoint['model_state_dict'])
     return model
+
+
+from sklearn.metrics import r2_score
+import numpy as np
+
+def advanced_evaluation(model, device, test_dataloader, config):
+    """
+    用于毕业论文的进阶评估函数：计算 R^2 和分步长误差
+    """
+    print("\n" + "="*50)
+    print("📊 正在计算毕业论文进阶指标 (Advanced Metrics)")
+    print("="*50)
+    
+    # 1. 借用现有的 eval 函数获取所有的预测值和真实值
+    _, _, _, y_pred, y_truth = eval(model, device, test_dataloader, 'Test (Silent)')
+    
+    # y_pred 形状目前是 [num_batches, batch_size * n_nodes, n_pred]
+    # 我们需要把它展平，方便统一计算
+    y_pred_flat = y_pred.view(-1, config['N_PRED']).cpu().numpy()
+    y_truth_flat = y_truth.view(-1, config['N_PRED']).cpu().numpy()
+    
+    # ---------------------------------------------------------
+    # 指标 1：计算 R^2 (决定系数) - 衡量整体曲线拟合度
+    # ---------------------------------------------------------
+    r2 = r2_score(y_truth_flat, y_pred_flat)
+    print(f"🌟 整体 R^2 决定系数: {r2:.4f} (越接近 1 越好，>0.8说明极其优秀)")
+    
+    # ---------------------------------------------------------
+    # 指标 2：分步长误差计算 (15分钟, 30分钟, 45分钟)
+    # ---------------------------------------------------------
+    # 每一步代表 5 分钟，所以 index 2 是第15分钟，index 5 是第30分钟，index 8 是第45分钟
+    steps_to_eval = {
+        '15 分钟 (Step 3)': 2,
+        '30 分钟 (Step 6)': 5,
+        '45 分钟 (Step 9)': 8
+    }
+    
+    print("\n📈 分步长误差 (Step-wise Errors):")
+    for step_name, idx in steps_to_eval.items():
+        pred_step = y_pred_flat[:, idx]
+        truth_step = y_truth_flat[:, idx]
+        
+        # 计算该步长的 MAE 和 RMSE
+        mae_step = np.mean(np.abs(pred_step - truth_step))
+        rmse_step = np.sqrt(np.mean(np.square(pred_step - truth_step)))
+        
+        # 计算 MAPE (为防止除零错误，过滤掉真实值为 0 的情况)
+        mask = truth_step > 0.1
+        mape_step = np.mean(np.abs((truth_step[mask] - pred_step[mask]) / truth_step[mask])) * 100
+        
+        print(f" - {step_name}: MAE = {mae_step:.3f} | RMSE = {rmse_step:.3f} | MAPE = {mape_step:.2f}%")
+        
+    print("="*50 + "\n")

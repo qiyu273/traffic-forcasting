@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-
+from models.trainer import load_from_checkpoint, model_train, model_test, advanced_evaluation
 import torch
 import pandas as pd
 
@@ -51,6 +51,10 @@ def main():
     model = model_train(train_dataloader, val_dataloader, config, device)
     
     model_test(model, test_dataloader, device, config)
-
+    # Test Model (画图和基础打印)
+    model_test(model, test_dataloader, device, config)
+    
+    # 🟢 【新增】跑完测试后，立刻跑进阶评估
+    advanced_evaluation(model, device, test_dataloader, config)
 if __name__ == "__main__":
     main()
