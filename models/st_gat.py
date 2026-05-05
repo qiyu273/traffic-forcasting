@@ -5,8 +5,8 @@ from torch_geometric.nn import GATConv
 
 class ST_GAT(torch.nn.Module):
     """
-    Ultimate MS-TA-Transformer
-    彻底解决相位滞后 (Phase Lag) 与幅度衰减 (Amplitude Attenuation)
+    Ultimate MS-TA-Transformer (全数据集兼容版)
+    引入相对位置编码，彻底解决序列长度不匹配问题
     """
     def __init__(self, in_channels, out_channels, n_nodes, heads=8, dropout=0.0):
         super(ST_GAT, self).__init__()
@@ -18,6 +18,7 @@ class ST_GAT(torch.nn.Module):
         self.d_model = 64
 
         self.traffic_proj = nn.Linear(1, self.d_model) 
+        # 可学习的正余弦频率与相位参数
         self.time_freq = nn.Parameter(torch.randn(1, 1, self.d_model // 2))
         self.time_phase = nn.Parameter(torch.randn(1, 1, self.d_model // 2))
 
@@ -42,24 +43,26 @@ class ST_GAT(torch.nn.Module):
         self.gat = GATConv(in_channels=self.d_model, out_channels=self.d_model,
                            heads=heads, dropout=dropout, concat=False)
 
-        # 🟢【特征拼接】线性层的输入维度变为 d_model(空间特征) + d_model(时间特征) = 128
+        # 特征拼接后的全连接层
         self.linear = nn.Linear(self.d_model * 2, self.n_pred)
 
     def forward(self, data, device):
         x = data.x.to(device, dtype=torch.float)
         edge_index = data.edge_index.to(device)
 
-        traffic_feat = x[:, :-1]  
-        time_idx_last = x[:, -1]  
+        # 🟢【修复核心 1】直接使用完整的 24 步历史车流，不要截断！
+        traffic_feat = x  # 形状: [N, 24]
 
-        steps = torch.arange(self.n_hist - 1, -1, -1, device=device).unsqueeze(0)
-        time_idx_seq = (time_idx_last.unsqueeze(1) - steps) % 288 
-        time_continuous = time_idx_seq / 288.0 
+        # 🟢【修复核心 2】生成相对时间位置编码 (0 到 23)，完美匹配 Transformer
+        time_idx_seq = torch.arange(self.n_hist, device=device).unsqueeze(0) # [1, 24]
+        time_continuous = time_idx_seq / float(self.n_hist) # 归一化到 [0, 1]
 
+        # 计算正余弦时间嵌入
         time_emb_sin = torch.sin(time_continuous.unsqueeze(-1) * self.time_freq + self.time_phase)
         time_emb_cos = torch.cos(time_continuous.unsqueeze(-1) * self.time_freq + self.time_phase)
-        time_emb = torch.cat([time_emb_sin, time_emb_cos], dim=-1) # [N, 24, 64]
+        time_emb = torch.cat([time_emb_sin, time_emb_cos], dim=-1) # [1, 24, 64]
 
+        # 特征投影与融合 (利用 PyTorch 的自动广播机制：[N,24,64] + [1,24,64])
         traffic_proj = self.traffic_proj(traffic_feat.unsqueeze(-1)) 
         temporal_in = traffic_proj + time_emb
 
@@ -87,17 +90,14 @@ class ST_GAT(torch.nn.Module):
         spatial_out = self.gat(node_features, edge_index) 
         spatial_out = F.relu(spatial_out)
 
-        # 🟢【跳跃连接】提取当前(最后一步)的时间特征，重新唤醒模型的时间感知
-        current_time_emb = time_emb[:, -1, :] # [N, 64]
+        # 🟢【跳跃连接】提取最后一步的时间特征，并动态扩展以匹配节点数
+        current_time_emb = time_emb[0, -1, :].unsqueeze(0).expand(spatial_out.shape[0], -1) # [N, 64]
         final_features = torch.cat([spatial_out, current_time_emb], dim=-1) # [N, 128]
 
-        # 🟢【残差预测】模型预测的不再是绝对速度，而是“变化量”
+        # 🟢【残差预测】基于最后一秒车流进行残差预测
         pred_residual = self.linear(final_features) # [N, 9]
-
-        # 取出过去的 24 个时间步中，最后一秒的真实车流量作为基底
         last_known_traffic = traffic_feat[:, -1:] # [N, 1]
-
-        # 最终预测 = 最后一秒车流 + 预测的突变差值
+        
         pred = last_known_traffic + pred_residual
 
         return pred

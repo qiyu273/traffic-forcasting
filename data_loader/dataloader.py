@@ -1,101 +1,99 @@
 import torch
 import numpy as np
 import pandas as pd
-import os
-from torch_geometric.data import InMemoryDataset, Data
-from shutil import copyfile
-
-from utils.math_utils import *
+from torch_geometric.data import Data, Dataset
+from utils.math_utils import z_score
 
 def distance_to_weight(W, sigma2=0.1, epsilon=0.5, gat_version=False):
+    """
+    Convert distance matrix to weight matrix.
+    """
     n = W.shape[0]
-    W = W / 10000.
+    W = W / 10000. 
     W2, W_mask = W * W, np.ones([n, n]) - np.identity(n)
     W = np.exp(-W2 / sigma2) * (np.exp(-W2 / sigma2) >= epsilon) * W_mask
-
     if gat_version:
-        W[W>0] = 1
-        W += np.identity(n)
-
+        W[W > 0] = 1 
+        W += np.identity(n) 
     return W
 
-class TrafficDataset(InMemoryDataset):
-    def __init__(self, config, W, root='', transform=None, pre_transform=None):
+class TrafficDataset(Dataset):
+    """
+    Pytorch Geometric Dataset wrapper for Traffic Data.
+    Supports traditional CSV (PeMSD7) and ASTGCN NPZ formats (PeMSD4/8).
+    """
+    def __init__(self, config, W):
+        super().__init__(root=None, transform=None, pre_transform=None)
         self.config = config
-        self.W = W
-        super().__init__(root, transform, pre_transform)
-        self.data, self.slices, self.n_node, self.mean, self.std_dev = torch.load(self.processed_paths[0])
-
-    @property
-    def raw_file_names(self):
-        return [os.path.join(self.raw_dir, 'PeMSD7_V_228.csv')]
-
-    @property
-    def processed_file_names(self):
-        return ['./data.pt']
-
-    def download(self):
-        copyfile('./dataset/PeMSD7_V_228.csv', os.path.join(self.raw_dir, 'PeMSD7_V_228.csv'))
-
-    def process(self):
-        data = pd.read_csv(self.raw_file_names[0], header=None).values
+        self.W = torch.tensor(W, dtype=torch.float32)
         
-        # 🟢【按导师建议修改】算出每一行对应的离散时间索引 (0 ~ 287)
-        num_time_steps, n_node = data.shape
-        time_of_day = (np.arange(num_time_steps) % 288).astype(int)
+        # 寻找有连接的边
+        edges = np.nonzero(W)
+        self.edge_index = torch.tensor(np.array([edges[0], edges[1]]), dtype=torch.long)
+        
+        # 自动识别加载数据格式
+        data_path = config['DATA_PATH']
+        if data_path.endswith('.csv'):
+            # PeMSD7: 纯二维表格
+            raw_data = pd.read_csv(data_path, header=None).values
+        elif data_path.endswith('.npz'):
+            # PeMSD4/PeMSD8: 三维张量 (Time, Node, Features)
+            npz_file = np.load(data_path)
+            raw_data = npz_file['data'] 
+            # 🟢 提取第 2 个特征 (Traffic Speed 车速)
+            raw_data = raw_data[:, :, 2]
+        else:
+            raise ValueError(f"不受支持的数据格式: {data_path}")
 
-        mean =  np.mean(data)
-        std_dev = np.std(data)
-        data = z_score(data, np.mean(data), np.std(data))
+        self.raw_data = raw_data
+        self.n_node = self.raw_data.shape[1]
+        
+        # Z-Score 归一化
+        self.mean = np.mean(self.raw_data)
+        self.std_dev = np.std(self.raw_data)
+        self.data = z_score(self.raw_data, self.mean, self.std_dev)
 
-        n_window = self.config['N_PRED'] + self.config['N_HIST']
+    def __len__(self):
+        """
+        计算可用的滑动窗口总数
+        """
+        total_steps = self.config['N_DAYS'] * self.config['N_DAY_SLOT']
+        return total_steps - (self.config['N_HIST'] + self.config['N_PRED']) + 1
 
-        edge_index = torch.zeros((2, n_node**2), dtype=torch.long)
-        edge_attr = torch.zeros((n_node**2, 1))
-        num_edges = 0
-        for i in range(n_node):
-            for j in range(n_node):
-                if self.W[i, j] != 0.:
-                    edge_index[0, num_edges] = i
-                    edge_index[1, num_edges] = j
-                    edge_attr[num_edges] = self.W[i, j]
-                    num_edges += 1
-        edge_index = edge_index.resize_(2, num_edges)
-        edge_attr = edge_attr.resize_(num_edges, 1)
+    def __getitem__(self, idx):
+        """
+        生成 PyG 图结构格式的批量数据
+        """
+        n_hist = self.config['N_HIST']
+        n_pred = self.config['N_PRED']
+        
+        x = self.data[idx : idx + n_hist, :] 
+        y = self.data[idx + n_hist : idx + n_hist + n_pred, :] 
+        
+        # 转置为 [节点数, 历史时间步长] 以匹配图卷积输入要求
+        x = torch.tensor(x, dtype=torch.float32).t()
+        y = torch.tensor(y, dtype=torch.float32).t()
+        
+        return Data(x=x, y=y, edge_index=self.edge_index)
 
-        sequences = []
-        for i in range(self.config['N_DAYS']):
-            for j in range(self.config['N_SLOT']):
-                g = Data()
-                g.__num_nodes__ = n_node
-                g.edge_index = edge_index
-                g.edge_attr  = edge_attr
 
-                sta = i * self.config['N_DAY_SLOT'] + j
-                end = sta + n_window
-                
-                full_window = np.swapaxes(data[sta:end, :], 0, 1)
-                hist_traffic = full_window[:, 0:self.config['N_HIST']]
-                
-                # 获取当前窗口对应的离散时间索引
-                current_time_idx = time_of_day[sta + self.config['N_HIST'] - 1]
-                time_node_features = np.full((n_node, 1), current_time_idx)
-                
-                # 拼接：前 12 列是流量，第 13 列是时间索引 (0~287)
-                x_combined = np.concatenate([hist_traffic, time_node_features], axis=1)
-
-                g.x = torch.FloatTensor(x_combined)
-                g.y = torch.FloatTensor(full_window[:, self.config['N_HIST']::])
-                sequences += [g]
-
-        data, slices = self.collate(sequences)
-        torch.save((data, slices, n_node, mean, std_dev), self.processed_paths[0])
-
-def get_splits(dataset: TrafficDataset, n_slot, splits):
-    split_train, split_val, _ = splits
-    i = int(n_slot*split_train)
-    j = int(n_slot*split_val)
-    train = dataset[:i]
-    val = dataset[i:i+j]
-    test = dataset[i+j:]
-    return train, val, test
+def get_splits(dataset, n_slot, splits):
+    """
+    将数据集切分为训练集、验证集和测试集
+    """
+    train_days, val_days, test_days = splits
+    
+    train_start = 0
+    val_start = train_days * n_slot
+    test_start = (train_days + val_days) * n_slot
+    test_end = (train_days + val_days + test_days) * n_slot
+    
+    train_indices = range(train_start, val_start)
+    val_indices = range(val_start, test_start)
+    test_indices = range(test_start, test_end)
+    
+    train_dataset = torch.utils.data.Subset(dataset, train_indices)
+    val_dataset = torch.utils.data.Subset(dataset, val_indices)
+    test_dataset = torch.utils.data.Subset(dataset, test_indices)
+    
+    return train_dataset, val_dataset, test_dataset

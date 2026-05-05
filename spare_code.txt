@@ -1,0 +1,17 @@
+    config['N_NODE'] = dataset.n_node
+    
+    # 🔴 1. 把这行训练代码注释掉（前面加 #），这样就不会再重新训练了
+    # model = model_train(train_dataloader, val_dataloader, config, device)
+    
+    # 🟢 2. 填入你刚才在 runs 文件夹里找到的模型路径
+    checkpoint_path = './runs/model_04-10-061629.pt' 
+    
+    print(f"📦 正在加载已训练好的模型: {checkpoint_path}")
+    
+    # 🟢 3. 使用写好的函数直接加载模型权重，并放入显卡/CPU
+    model = load_from_checkpoint(checkpoint_path, config)
+    model.to(device)  # 这一步极其重要，防止张量设备不匹配报错
+    
+    # 🟢 4. 直接跑测试、画图和出 R^2 数据！
+    model_test(model, test_dataloader, device, config)
+    advanced_evaluation(model, device, test_dataloader, config)
