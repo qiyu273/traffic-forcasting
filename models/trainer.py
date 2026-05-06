@@ -13,6 +13,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 # Make a tensorboard writer
 writer = SummaryWriter()
+
 @torch.no_grad()
 def eval(model, device, dataloader, type=''):
     """
@@ -26,17 +27,14 @@ def eval(model, device, dataloader, type=''):
     mape = 0
     n = 0
 
-    # 🟢 【核心修复】安全提取归一化参数，剥开 Subset 的“套娃”
+    # 提取归一化参数，剥开 Subset 的“套娃”
     if hasattr(dataloader.dataset, 'dataset'):
-        # 如果是被 Subset 包装过的数据集
         mean = dataloader.dataset.dataset.mean
         std_dev = dataloader.dataset.dataset.std_dev
     else:
-        # 如果是原生数据集
         mean = dataloader.dataset.mean
         std_dev = dataloader.dataset.std_dev
 
-    # Evaluate model on all data
     for i, batch in enumerate(dataloader):
         batch = batch.to(device)
         if batch.x.shape[0] == 1:
@@ -49,7 +47,7 @@ def eval(model, device, dataloader, type=''):
                 y_pred = torch.zeros(len(dataloader), pred.shape[0], pred.shape[1])
                 y_truth = torch.zeros(len(dataloader), pred.shape[0], pred.shape[1])
             
-            # 🟢 使用提取出来的参数进行反归一化
+            # 使用提取出来的参数进行反归一化
             truth = un_z_score(truth, mean, std_dev)
             pred = un_z_score(pred, mean, std_dev)
             
@@ -109,17 +107,24 @@ def train(model, device, dataloader, optimizer, loss_fn, epoch):
     return loss
 
 def model_train(train_dataloader, val_dataloader, config, device):
-    model = ST_GAT(in_channels=config['N_HIST'], out_channels=config['N_PRED'], n_nodes=config['N_NODE'], dropout=config['DROPOUT'])
+    # 引入消融参数实例化模型
+    model = ST_GAT(
+        in_channels=config['N_HIST'], 
+        out_channels=config['N_PRED'], 
+        n_nodes=config['N_NODE'], 
+        dropout=config['DROPOUT'],
+        use_msdi=config['USE_MSDI'],
+        use_transformer=config['USE_TRANSFORMER'],
+        use_tasa=config['USE_TASA'],
+        use_residual=config['USE_RESIDUAL']
+    )
+    
     optimizer = optim.Adam(model.parameters(), lr=config['INITIAL_LR'], weight_decay=config['WEIGHT_DECAY'])
     
-    # 🔴 将之前的 SmoothL1Loss 注释掉
-    # loss_fn = torch.nn.SmoothL1Loss
-    
-    # 🟢 换成最纯粹的 L1Loss，这是直接把 MAE 和 MAPE 往下砸的数学核武器！
+    # 使用最纯粹的 L1Loss (MAE)，压榨潜力的数学核武器
     loss_fn = torch.nn.L1Loss
 
     model.to(device)
-    # ... 后面的代码保持完全不变 ...
 
     for epoch in range(config['EPOCHS']):
         loss = train(model, device, train_dataloader, optimizer, loss_fn, epoch)
@@ -173,7 +178,7 @@ def plot_prediction(test_dataloader, y_pred, y_truth, node, config):
     plt.legend()
     plt.savefig('predicted_times.png')
     
-    # 🟢 注释掉 plt.show() 防止程序阻塞，保证后续 R^2 可以顺利打印
+    # 注释掉 plt.show() 防止程序阻塞，保证后续 R^2 可以顺利打印
     # plt.show() 
 
 def load_from_checkpoint(checkpoint_path, config):

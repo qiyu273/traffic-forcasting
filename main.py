@@ -9,14 +9,13 @@ from data_loader.dataloader import TrafficDataset, get_splits, distance_to_weigh
 
 def main():
     # 🔴 1. 一键切换数据集开关
-    TARGET_DATASET = 'PeMSD8'  # 当前设置为跑 PeMSD8
+    TARGET_DATASET = 'PeMSD7'  # 当前设置为跑 PeMSD8
 
     print("=========================================")
-    print(f"🚀 正在运行: MS-TA-Transformer (目标数据集: {TARGET_DATASET})")
+    print(f"🚀 正在运行: MS-TA-Transformer (带消融实验开关) (目标数据集: {TARGET_DATASET})")
     print("=========================================")
 
     # 🔴 2. 三大数据集专属配置中心
-    # 严格按照你提供的项目目录结构匹配路径
     DATASET_CONFIGS = {
         'PeMSD7': {
             'N_NODE': 228,
@@ -30,29 +29,38 @@ def main():
             'WEIGHT_PATH': './dataset/PEMS04/distance.csv',
             'DATA_PATH': './dataset/PEMS04/pems04.npz',
             'N_DAYS': 59,
-            'SPLIT_RATIO': (44, 7, 8)  # PeMSD4 总共 59 天
+            'SPLIT_RATIO': (44, 7, 8) 
         },
         'PeMSD8': {
             'N_NODE': 170,
             'WEIGHT_PATH': './dataset/PEMS08/distance.csv',
             'DATA_PATH': './dataset/PEMS08/pems08.npz',
             'N_DAYS': 62,
-            'SPLIT_RATIO': (46, 8, 8)  # PeMSD8 总共 62 天
+            'SPLIT_RATIO': (46, 8, 8) 
         }
     }
 
     current_ds_config = DATASET_CONFIGS[TARGET_DATASET]
 
-    # 🔴 3. 训练超参数整合
+    # 🔴 3. 训练超参数整合 (已补充消融实验开关)
     config = {
         'BATCH_SIZE': 50,
         'EPOCHS': 100,          
         'WEIGHT_DECAY': 1e-5,   
-        'INITIAL_LR': 1e-4,     # 继续使用压榨潜力的 L1 Loss 稳定学习率
+        'INITIAL_LR': 1e-4,     
         'CHECKPOINT_DIR': './runs',
         'N_PRED': 9,
         'N_HIST': 24,           
         'DROPOUT': 0.2,         
+        
+        # ==== 🧪 消融实验控制面板 ====
+        # 做消融实验时，将对应的开关设为 False 即可
+        'USE_MSDI': True,        # 关闭则退化为普通单尺度 1D-CNN
+        'USE_TRANSFORMER': True, # 关闭则移除全局时间注意力
+        'USE_TASA': True,        # 关闭则移除时间感知空间机制 (核心卖点)
+        'USE_RESIDUAL': True,    # 关闭则取消残差学习，直接预测绝对值
+        # ==============================
+
         'N_DAY_SLOT': 288,
         'N_DAYS': current_ds_config['N_DAYS'],
         'USE_GAT_WEIGHTS': True,
@@ -64,7 +72,7 @@ def main():
 
     print(f"📊 正在加载 {TARGET_DATASET} 路网权重与特征数据...")
     
-    # 🔴 4. 处理不同格式的路网权重矩阵 (ASTGCN 格式兼容)
+    # 🔴 4. 处理不同格式的路网权重矩阵
     if TARGET_DATASET == 'PeMSD7':
         distances = pd.read_csv(current_ds_config['WEIGHT_PATH'], header=None).values
     else:
@@ -72,10 +80,8 @@ def main():
         distances = np.zeros((n_node, n_node)) + np.inf
         np.fill_diagonal(distances, 0)
         
-        # 读取 from, to, cost 格式的边列表
         dist_df = pd.read_csv(current_ds_config['WEIGHT_PATH']) 
         
-        # 兼容有表头和无表头的情况
         if 'from' in dist_df.columns:
             for _, row in dist_df.iterrows():
                 i, j, cost = int(row['from']), int(row['to']), float(row['cost'])
@@ -105,7 +111,7 @@ def main():
     # ---------------------------------------------------------
     # 开始训练！
     # ---------------------------------------------------------
-    print(f"🔥 开始在 {TARGET_DATASET} 上进行全新训练 (预计 100 Epochs)...")
+    print(f"🔥 开始在 {TARGET_DATASET} 上进行全新训练 (预计 {config['EPOCHS']} Epochs)...")
     model = model_train(train_dataloader, val_dataloader, config, device)
     
     print(f"\n✅ {TARGET_DATASET} 训练完成，开始进行最终测试与进阶指标计算...")
