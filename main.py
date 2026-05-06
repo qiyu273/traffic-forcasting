@@ -55,7 +55,7 @@ def main():
         
         # ==== 🧪 消融实验控制面板 ====
         # 做消融实验时，将对应的开关设为 False 即可
-        'USE_MSDI': True,        # 关闭则退化为普通单尺度 1D-CNN
+        'USE_MSDI': False,        # 关闭则退化为普通单尺度 1D-CNN
         'USE_TRANSFORMER': True, # 关闭则移除全局时间注意力
         'USE_TASA': True,        # 关闭则移除时间感知空间机制 (核心卖点)
         'USE_RESIDUAL': True,    # 关闭则取消残差学习，直接预测绝对值
